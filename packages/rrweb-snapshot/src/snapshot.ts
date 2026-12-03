@@ -588,15 +588,14 @@ function serializeElementNode(
     }
   }
   // remote css
-  if (tagName === 'link' && inlineStylesheet) {
-    //TODO: maybe replace this `.styleSheets` with original one
-    const stylesheet = Array.from(doc.styleSheets).find((s) => {
-      return s.href === (n as HTMLLinkElement).href;
-    });
-    let cssText: string | null = null;
-    if (stylesheet) {
-      cssText = stringifyStylesheet(stylesheet);
+  if (tagName === 'link') {
+    const stylesheet = (n as HTMLLinkElement).sheet;
+    // The loaded URL stays fixed when navigation changes the base of a relative href.
+    if (stylesheet?.href) {
+      attributes.href = stylesheet.href;
     }
+    const cssText =
+      inlineStylesheet && stylesheet ? stringifyStylesheet(stylesheet) : null;
     if (cssText) {
       delete attributes.rel;
       delete attributes.href;

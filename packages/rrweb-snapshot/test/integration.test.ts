@@ -483,6 +483,100 @@ iframe.contentDocument.querySelector('center').clientHeight
     });
   });
 
+  for (const inlineStylesheet of [false, true]) {
+    for (const navigation of ['pushState', 'replaceState', 'base URL change']) {
+      it(`preserves a loaded stylesheet after ${navigation} (inlineStylesheet: ${inlineStylesheet})`, async () => {
+        const page = await browser.newPage();
+        try {
+          await page.goto(`${serverURL}/html/basic.html`);
+          await page.evaluate(`${code}`);
+          if (navigation === 'base URL change') {
+            await page.evaluate(() => {
+              const base = document.createElement('base');
+              base.href = `${location.origin.replace(
+                'localhost',
+                '127.0.0.1',
+              )}/html/`;
+              document.head.appendChild(base);
+            });
+          }
+          await page.evaluate(
+            () =>
+              new Promise<void>((resolve, reject) => {
+                const link = document.createElement('link');
+                link.rel = 'stylesheet';
+                link.href = '../css/style.css';
+                link.onload = () => resolve();
+                link.onerror = () =>
+                  reject(new Error('Stylesheet failed to load'));
+                document.head.appendChild(link);
+                const paragraph = document.createElement('p');
+                paragraph.textContent = 'Styled paragraph';
+                document.body.appendChild(paragraph);
+              }),
+          );
+          const capture = () =>
+            page.evaluate(`
+            (() => {
+              const snap = rrwebSnapshot.snapshot(document, { inlineStylesheet: ${inlineStylesheet} });
+              let attributes;
+              rrwebSnapshot.visitSnapshot(snap, node => {
+                if (node.tagName === 'link') attributes = node.attributes;
+              });
+              const link = document.querySelector('link');
+              return {
+                attributes,
+                resolvedHref: link.href,
+                loadedHref: link.sheet.href,
+                rulesReadable: (() => {
+                  try {
+                    void link.sheet.cssRules;
+                    return true;
+                  } catch {
+                    return false;
+                  }
+                })(),
+                color: getComputedStyle(document.querySelector('p')).color,
+              };
+            })()
+          `);
+          const before = await capture();
+          if (navigation === 'base URL change') {
+            await page.evaluate(() => {
+              const base = document.querySelector('base')!;
+              base.href = base.href.replace('/html/', '/orders/details/');
+            });
+          } else {
+            await page.evaluate(
+              `history.${navigation}({}, '', '/orders/details/123')`,
+            );
+          }
+          const after = await capture();
+          const origin =
+            navigation === 'base URL change'
+              ? serverURL.replace('localhost', '127.0.0.1')
+              : serverURL;
+          expect(before.rulesReadable).toBe(navigation !== 'base URL change');
+          expect(before.loadedHref).toBe(`${origin}/css/style.css`);
+          expect(after.loadedHref).toBe(before.loadedHref);
+          expect(after.resolvedHref).not.toBe(after.loadedHref);
+          expect(before.color).toBe('rgb(255, 255, 0)');
+          expect(after.color).toBe(before.color);
+          if (inlineStylesheet && navigation !== 'base URL change') {
+            expect(before.attributes._cssText).toContain('color: yellow');
+            expect(after.attributes._cssText).toBe(before.attributes._cssText);
+            expect(after.attributes.href).toBeUndefined();
+          } else {
+            expect(before.attributes.href).toBe(before.loadedHref);
+            expect(after.attributes.href).toBe(before.loadedHref);
+          }
+        } finally {
+          await page.close();
+        }
+      });
+    }
+  }
+
   it('correctly saves blob:images offline', async () => {
     const page: puppeteer.Page = await browser.newPage();
 
